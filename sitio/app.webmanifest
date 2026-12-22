@@ -1,0 +1,16 @@
+{
+  "name": "Mi Draft LAS",
+  "short_name": "Draft LAS",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a1428",
+  "theme_color": "#0a1428",
+  "icons": [
+    {
+      "src": "icono.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
