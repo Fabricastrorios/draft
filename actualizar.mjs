@@ -35,10 +35,12 @@ async function ask(name, args) {
       if (!r.ok) throw Error('HTTP ' + r.status);
       const j = await r.json();
       if (j.error || j.result?.isError) throw Error(JSON.stringify(j.error || j.result.content).slice(0, 200));
-      return parse(j.result.content[0].text);
+      const text = j.result.content[0].text;
+      return text[0] === '{' ? JSON.parse(text) : parse(text);
     } catch (e) { if (t === 3) throw e; await sleep(1500 * 2 ** t); }
   }
 }
+const param = name => name.toUpperCase().replace(/['.’]/g, '').replace(/[^A-Z0-9]+/g, '_');
 const best = x => (Array.isArray(x) ? x[0] : x) || null;
 
 export async function download(log = () => {}) {
@@ -57,7 +59,7 @@ export async function download(log = () => {}) {
       const k = id(c.champion);
       if (!k) { log('Campeón sin identificar: ' + c.champion); continue; }
       out.lanes[role][k] = [c.play, c.win, c.pick_rate, c.ban_rate, c.role_rate, c.tier];
-      jobs.push({ k, role, p, param: c.champion.toUpperCase().replace(/['.’]/g, '').replace(/[^A-Z0-9]+/g, '_') });
+      jobs.push({ k, role, p, param: param(c.champion) });
     }
   }
   const extra = { };
@@ -96,6 +98,70 @@ export async function download(log = () => {}) {
   out.patch = Object.entries(versions).sort((a, b) => b[1] - a[1])[0]?.[0] || version.split('.').slice(0, 2).join('.');
   return out;
 }
+// Runas, core, botas y objetos finales de cada campeón contra cada rival de línea frecuente.
+// Son miles de consultas: se piden solo los enfrentamientos con muestra útil y no a diario.
+export async function downloadGuides(D, log = () => {}, only = null) {
+  const dd = async u => (await fetch('https://ddragon.leagueoflegends.com' + u)).json();
+  const version = (await dd('/api/versions.json'))[0];
+  const [champs, items] = (await Promise.all(['champion', 'item'].map(x => dd(`/cdn/${version}/data/en_US/${x}.json`)))).map(x => x.data);
+  const meta = (await ask('lol_list_lane_meta_champions', { position: 'all', desired_output_fields: Object.keys(POS).map(p => `data.positions.${p}[].{champion,play}`) })).data.positions;
+  const ids = {}, names = {};
+  for (const c of Object.values(champs)) { ids[norm(c.name)] = c.id; ids[norm(c.id)] = c.id; }
+  for (const p in POS) for (const c of meta[p]) { const k = ids[norm(c.champion)] || ids[norm(c.champion.split('&')[0])]; if (k) names[k] = param(c.champion); }
+  const out = { v: 1, patch: D.patch, updated: new Date().toISOString().slice(0, 10), pages: [], cores: [], g: {}, items: {} };
+  const index = (list, map, key) => map[key] ??= list.push(key) - 1, pageMap = {}, coreMap = {}, jobs = [], used = new Set();
+  for (const [p, role] of Object.entries(POS)) {
+    if (only && !only.includes(role)) continue;
+    const lane = Object.entries(D.lanes[role]).filter(([k]) => names[k]).sort((a, b) => b[1][0] - a[1][0]), total = lane.reduce((t, x) => t + x[1][0], 0);
+    out.g[role] = {};
+    for (const [a, ra] of lane) lane.filter(([b]) => b !== a).forEach(([b, rb], i) => { if (i < 6 || ra[0] * rb[0] / total * 2 >= 2000) jobs.push({ p, role, a, b }); });
+  }
+  const total = jobs.length; let n = 0, failed = 0;
+  const top = (list, k) => (list || []).filter(x => x.play > 0 && x.ids?.length).sort((x, y) => y.play - x.play).slice(0, k);
+  log(`Enfrentamientos por consultar: ${total}`);
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (jobs.length) {
+      const j = jobs.shift();
+      try {
+        const d = (await ask('lol_get_lane_matchup_guide', { position: j.p, my_champion: names[j.a], opponent_champion: names[j.b] })).data;
+        // Misma página con distintos fragmentos: se suma y se guardan los fragmentos más usados.
+        const pages = {};
+        for (const x of d.rune_pages.flatMap(x => x.builds)) { if (x.primary_rune_ids.length !== 4 || x.secondary_rune_ids.length !== 2) continue; const k = x.primary_rune_ids + '/' + x.secondary_rune_ids, e = pages[k] ??= { play: 0, win: 0, most: 0 }; e.play += x.play; e.win += x.win; if (x.play > e.most) { e.most = x.play; e.shards = x.stat_mod_ids; } }
+        const late = {};
+        for (const x of (d.single_items || []).filter(x => x.depth === 4 || x.depth === 5).flatMap(x => x.items)) { const e = late[x.ids[0]] ??= { ids: x.ids, play: 0, win: 0 }; e.play += x.play; e.win += x.win; }
+        const row = {
+          r: Object.entries(pages).sort((x, y) => y[1].play - x[1].play).slice(0, 6).map(([k, x]) => [index(out.pages, pageMap, k + '/' + x.shards), x.play, x.win]),
+          c: top(d.core_items, 8).filter(x => x.ids.length === 3).map(x => [index(out.cores, coreMap, String(x.ids)), x.play, x.win]),
+          b: top(d.boots, 4).map(x => [x.ids[0], x.play, x.win]),
+          l: top(Object.values(late), 10).map(x => [x.ids[0], x.play, x.win]),
+        };
+        if (row.r.length) (out.g[j.role][j.a] ??= {})[j.b] = row;
+        for (const x of [...row.b, ...row.l]) used.add(x[0]);
+      } catch (e) { failed++; if (failed < 6) log('Aviso: ' + e.message.slice(0, 120)); }
+      if (++n % 500 === 0) log(`${Math.round(n / total * 100)}%`);
+      if (failed > 200 && failed > n * .2) throw Error('Demasiados fallos al consultar enfrentamientos.');
+    }
+  }));
+  if (failed > total * .05) throw Error(`Fallaron ${failed} de ${total} enfrentamientos.`);
+  // Para qué sirve cada objeto, según la ficha oficial de Riot.
+  for (const c of out.cores) for (const i of c.split(',')) used.add(Number(i));
+  for (const i of used) {
+    const x = items[i]; if (!x) continue;
+    const text = x.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), st = x.stats, f = [];
+    if (st.FlatArmorMod >= 20) f.push('armor');
+    if (st.FlatSpellBlockMod >= 20) f.push('mr');
+    if (/% Wounds/.test(text)) f.push('heal');
+    if (/\d+% Armor Penetration/.test(text)) f.push('apen');
+    if (/\d+% Magic Penetration/.test(text)) f.push('mpen');
+    if (/Tenacity/.test(text) || /Removes all crowd control/.test(text)) f.push('cc');
+    if (/Shield Reaver/.test(text)) f.push('shield');
+    if (/Stasis/.test(text)) f.push('stasis');
+    if (x.tags.includes('Boots')) f.push('boots');
+    out.items[i] = f;
+  }
+  return out;
+}
+export const validGuides = x => x?.v === 1 && x.pages.length > 100 && Object.values(POS).every(r => Object.keys(x.g[r] || {}).length > 20);
 export const valid = x => x?.v === 2 && typeof x.patch === 'string' && Object.values(POS).every(r => Object.keys(x.lanes?.[r] || {}).length > 20 && Object.keys(x.vs?.[r] || {}).length > 20) && Object.keys(x.builds || {}).length > 100;
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
