@@ -2,9 +2,10 @@ name: Actualizar meta
 on:
   schedule:
     - cron: '17 9 * * *' # cada dia, 05:17 en Bolivia
+    - cron: '43 20 * * *' # respaldo, 16:43 en Bolivia: GitHub a veces se salta un horario
   push:
     branches: [main]
-    paths-ignore: ['ultima-actualizacion.txt']
+    paths-ignore: ['ultima-actualizacion.txt', 'matchups-info.txt', 'sitio/matchups.bin']
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   publicar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment:
       name: github-pages
       url: ${{ steps.pagina.outputs.page_url }}
@@ -37,5 +38,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ultima-actualizacion.txt
+          git add ultima-actualizacion.txt matchups-info.txt sitio/matchups.bin
           git diff --cached --quiet || (git commit -m "Meta actualizado" && git push)
