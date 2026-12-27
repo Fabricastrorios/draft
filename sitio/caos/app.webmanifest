@@ -1,0 +1,16 @@
+{
+  "name": "Mi ARAM Caos",
+  "short_name": "ARAM Caos",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#120d24",
+  "theme_color": "#120d24",
+  "icons": [
+    {
+      "src": "icono.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
