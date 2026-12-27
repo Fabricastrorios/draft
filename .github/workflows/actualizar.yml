@@ -28,6 +28,10 @@ jobs:
           node-version: 24
       - name: Descargar y cifrar el meta
         run: node publicar.mjs
+      # Si falla, se conserva lo ultimo publicado y la otra pagina no se ve afectada.
+      - name: Datos de ARAM Caos
+        run: |
+          node caos.mjs || curl -fsS --create-dirs -o sitio/caos/datos.bin https://fabricastrorios.github.io/draft/caos/datos.bin || echo "::warning::Sin datos nuevos de ARAM Caos"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: sitio
