@@ -37,6 +37,14 @@ jobs:
           path: sitio
       - id: pagina
         uses: actions/deploy-pages@v5
+        continue-on-error: true
+      # Un corte pasajero de GitHub no debe dejar la pagina sin renovar.
+      - name: Esperar para reintentar
+        if: steps.pagina.outcome == 'failure'
+        run: sleep 90
+      - name: Reintentar la publicacion
+        if: steps.pagina.outcome == 'failure'
+        uses: actions/deploy-pages@v5
       # GitHub pausa las tareas programadas tras 60 dias sin actividad: esta nota lo evita.
       - name: Anotar la fecha
         run: |
