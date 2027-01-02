@@ -98,6 +98,8 @@ export async function download(log = () => {}) {
   out.patch = Object.entries(versions).sort((a, b) => b[1] - a[1])[0]?.[0] || version.split('.').slice(0, 2).join('.');
   return out;
 }
+// Mejoras finales del objeto de support (Recompensa Mundial).
+const QUEST = new Set([3869, 3870, 3871, 3876, 3877]);
 // Runas, core, botas y objetos finales de cada campeón contra cada rival de línea frecuente.
 // Son miles de consultas: se piden solo los enfrentamientos con muestra útil y no a diario.
 export async function downloadGuides(D, log = () => {}, only = null) {
@@ -135,6 +137,7 @@ export async function downloadGuides(D, log = () => {}, only = null) {
           b: top(d.boots, 4).map(x => [x.ids[0], x.play, x.win]),
           l: top(Object.values(late), 10).map(x => [x.ids[0], x.play, x.win]),
         };
+        if (j.role === 'Support') { const q = top((d.last_items || []).filter(x => QUEST.has(x.ids?.[0])), 5).map(x => [x.ids[0], x.play, x.win]); if (q.length) row.q = q; }
         if (row.r.length) (out.g[j.role][j.a] ??= {})[j.b] = row;
         for (const x of [...row.b, ...row.l]) used.add(x[0]);
       } catch (e) { failed++; if (failed < 6) log('Aviso: ' + e.message.slice(0, 120)); }
